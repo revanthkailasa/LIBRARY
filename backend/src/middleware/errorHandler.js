@@ -63,6 +63,18 @@ async function errorHandler(err, req, res, next) {
     stack: err.stack,
   });
   await logError(normalizedErr, req);
+  if (process.env.VERCEL) {
+    const stack = typeof err.stack === 'string' ? err.stack.split('\n').slice(1).join('\n') : undefined;
+    console.error('[API request error]', JSON.stringify({
+      code,
+      statusCode,
+      errorName: err.name || 'Error',
+      mongoCode: typeof err.code === 'number' ? err.code : undefined,
+      method: req.method,
+      path: req.path,
+      stack,
+    }));
+  }
 
   if (statusCode >= 500 && env.nodeEnv === 'production') {
     message = 'Internal server error.';
