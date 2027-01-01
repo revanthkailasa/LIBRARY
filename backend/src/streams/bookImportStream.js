@@ -9,7 +9,7 @@
  *  - Splits arbitrary byte chunks into complete lines with a Transform stream.
  *  - Validates each row (required fields, ISBN-10/ISBN-13 checksum, year, copies, duplicates).
  *  - Writes every rejected row + rejection reason to exports/rejects.csv via a writable stream.
- *  - Persists valid books + generated copies inside SQLite (and syncs to MongoDB if connected).
+ *  - Persists valid books and generated copies transactionally in MongoDB.
  */
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -18,9 +18,9 @@ const { Transform, Writable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { once } = require('node:events');
 const { env } = require('../config/env');
-const { getDb, syncBookCopyCounts } = require('../db/sqlite');
-const { isMongoConnected } = require('../db/mongo');
 const CatalogBook = require('../models/Book');
+const CatalogCopy = require('../models/Copy');
+const { nextLibraryId, withMongoTransaction, isDuplicateKey } = require('../db/mongoData');
 const { isValidIsbn, normalizeIsbn } = require('../utils/isbn');
 const { parseCsvLine, toCsvRow } = require('../utils/csv');
 const AppError = require('../utils/AppError');
@@ -188,82 +188,62 @@ function createBookValidationTransform({ rejectsStream, stats }) {
 }
 
 function createBookPersistenceWritable({ rejectsStream, stats }) {
-  const db = getDb();
-  const findBookStmt = db.prepare('SELECT id FROM books WHERE isbn = ?');
-  const insertBookStmt = db.prepare(`
-    INSERT INTO books (isbn, title, author, genre, publication_year, publisher, description, total_copies, available_copies)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
-  `);
-  const insertCopyStmt = db.prepare(`
-    INSERT INTO copies (book_id, barcode, condition, status, shelf_location)
-    VALUES (?, ?, 'new', 'available', ?)
-  `);
-
   return new Writable({
     objectMode: true,
     write(record, encoding, callback) {
       const processRecord = async () => {
-        const existing = findBookStmt.get(record.isbn);
-        if (existing) {
-          stats.rejectedCount += 1;
-          await writeChunkWithBackpressure(
-            rejectsStream,
-            toCsvRow([record.rowNumber || '', record.rawLine, `ISBN '${record.isbn}' already exists in catalogue`]),
-          );
-          return;
-        }
-
-        let bookId;
-        db.exec('BEGIN IMMEDIATE');
         try {
-          const info = insertBookStmt.run(
-            record.isbn,
-            record.title,
-            record.author,
-            record.genre,
-            record.publication_year,
-            record.publisher,
-            record.description,
-          );
-          bookId = Number(info.lastInsertRowid);
-
-          for (let i = 1; i <= record.copiesCount; i += 1) {
-            const barcode = `LIB-${record.isbn.slice(-6)}-${String(bookId).padStart(3, '0')}-${String(i).padStart(2, '0')}`;
-            insertCopyStmt.run(bookId, barcode, record.shelf_location);
-          }
-
-          syncBookCopyCounts(bookId);
-          db.exec('COMMIT');
-        } catch (err) {
-          db.exec('ROLLBACK');
-          stats.rejectedCount += 1;
-          await writeChunkWithBackpressure(
-            rejectsStream,
-            toCsvRow([record.rowNumber || '', record.rawLine, err.message]),
-          );
-          return;
-        }
-
-        // Sync to MongoDB catalog when connected
-        if (isMongoConnected()) {
-          await CatalogBook.findOneAndUpdate(
-            { isbn: record.isbn },
-            {
-              $set: {
-                sqliteBookId: bookId,
+          await withMongoTransaction(async (session) => {
+            if (await CatalogBook.exists({ isbn: record.isbn }).session(session)) {
+              throw new AppError(`ISBN '${record.isbn}' already exists in catalogue`, 409, 'ISBN_EXISTS');
+            }
+            const libraryId = await nextLibraryId('books', session);
+            const [book] = await CatalogBook.create(
+              [{
+                libraryId,
                 isbn: record.isbn,
                 title: record.title,
                 author: record.author,
                 genre: record.genre,
                 publicationYear: record.publication_year,
+                publisher: record.publisher,
                 description: record.description,
                 totalCopies: record.copiesCount,
                 availableCopies: record.copiesCount,
-                'editionInfo.publisher': record.publisher,
-              },
-            },
-            { upsert: true, new: true, runValidators: true },
+                timesBorrowed: 0,
+                popularityScore: 0,
+                tags: [record.genre.toLowerCase()],
+                editionInfo: { publisher: record.publisher },
+              }],
+              { session },
+            );
+            const copies = [];
+            for (let index = 1; index <= record.copiesCount; index += 1) {
+              copies.push({
+                libraryId: await nextLibraryId('copies', session),
+                bookId: libraryId,
+                book: book._id,
+                barcode: `LIB-${record.isbn.slice(-6)}-${String(libraryId).padStart(3, '0')}-${String(index).padStart(2, '0')}`,
+                condition: 'new',
+                status: 'available',
+                shelfLocation: record.shelf_location,
+              });
+            }
+            if (copies.length) await CatalogCopy.create(copies, { session });
+          });
+        } catch (err) {
+          stats.rejectedCount += 1;
+          await writeChunkWithBackpressure(
+            rejectsStream,
+            toCsvRow([
+              record.rowNumber || '',
+              record.rawLine,
+              isDuplicateKey(err) || err.code === 'ISBN_EXISTS'
+                ? `ISBN '${record.isbn}' already exists in catalogue`
+                : err.message,
+            ]),
           );
+          return;
         }
 
         stats.importedCount += 1;

@@ -1,7 +1,7 @@
 {
   "name": "campus-library-api",
   "version": "1.0.0",
-  "description": "LG 1 - Campus Library Circulation System API (Express, SQLite, MongoDB/Mongoose, JWT, RBAC, Streams)",
+  "description": "Campus Library API with Express, MongoDB Atlas, JWT, RBAC, and CSV streams",
   "main": "backend/src/server.js",
   "engines": {
     "node": ">=22.5.0"
@@ -9,15 +9,12 @@
   "scripts": {
     "start": "node backend/src/server.js",
     "dev": "node --watch backend/src/server.js",
-    "seed:sqlite": "node backend/scripts/seedSqlite.js",
-    "seed:mongo": "node backend/scripts/seedMongo.js",
-    "seed": "node backend/scripts/seedSqlite.js && node backend/scripts/seedMongo.js",
+    "admin:create": "node backend/scripts/createAdmin.js",
     "build:frontend": "node frontend/build.js",
     "test": "node --test backend/tests/api.test.js"
   },
   "keywords": [
     "express",
-    "sqlite",
     "mongodb",
     "mongoose",
     "jwt",

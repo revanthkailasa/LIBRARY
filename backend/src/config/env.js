@@ -5,6 +5,8 @@ const dotenv = require('dotenv');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 dotenv.config({ path: path.resolve(PROJECT_ROOT, '.env') });
+const runtimeDataRoot = process.env.VERCEL ? '/tmp' : PROJECT_ROOT;
+const resolveDataDir = (name, localPath) => path.resolve(runtimeDataRoot, process.env[name] || localPath);
 
 const toPositiveInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
@@ -25,15 +27,14 @@ const env = {
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || '',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   bcryptSaltRounds: toPositiveInt(process.env.BCRYPT_SALT_ROUNDS, 10),
-  sqliteDbPath: path.resolve(PROJECT_ROOT, process.env.SQLITE_DB_PATH || './database/library.db'),
   mongodbUri: process.env.MONGODB_URI || '',
   defaultLoanDays: toPositiveInt(process.env.DEFAULT_LOAN_DAYS, 14),
   reservationHoldDays: toPositiveInt(process.env.RESERVATION_HOLD_DAYS, 3),
   fineRatePerDay: toPositiveNumber(process.env.FINE_RATE_PER_DAY, 5),
   maxActiveLoans: toPositiveInt(process.env.MAX_ACTIVE_LOANS, 5),
-  logDir: path.resolve(PROJECT_ROOT, process.env.LOG_DIR || './logs'),
-  uploadDir: path.resolve(PROJECT_ROOT, process.env.UPLOAD_DIR || './uploads'),
-  exportDir: path.resolve(PROJECT_ROOT, process.env.EXPORT_DIR || './exports'),
+  logDir: resolveDataDir('LOG_DIR', 'logs'),
+  uploadDir: resolveDataDir('UPLOAD_DIR', 'uploads'),
+  exportDir: resolveDataDir('EXPORT_DIR', 'exports'),
 };
 
 function validateEnv() {

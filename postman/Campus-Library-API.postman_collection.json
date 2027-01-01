@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "LG 1 - Campus Library Circulation System API",
-    "description": "Complete Postman test suite covering success and failure cases for every endpoint across Auth, Members, Books (MongoDB Query + Stream CSV Import), Copies, Loans (SQLite JOINs + Overdue Export), Reservations, Fines, and Reports.",
+    "description": "Postman requests covering the Campus Library API endpoints for Auth, Members, Books, Copies, Loans, Reservations, Fines, and Reports.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -36,7 +36,7 @@
           "response": []
         },
         {
-          "name": "Health Check - SQLite & MongoDB Status (200)",
+          "name": "Health Check (200)",
           "event": [
             {
               "listen": "test",

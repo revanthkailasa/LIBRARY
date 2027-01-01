@@ -28,6 +28,7 @@ function createApp() {
   });
 
   app.use('/ui', express.static(publicDir));
+  app.use('/api', routes);
   app.use('/', routes);
 
   app.use(notFoundHandler);

@@ -6,10 +6,11 @@
  */
 const jwt = require('jsonwebtoken');
 const { env } = require('../config/env');
-const { getDb } = require('../db/sqlite');
+const CatalogMember = require('../models/Member');
+const { memberToApi } = require('../utils/mongoSerialize');
 const AppError = require('../utils/AppError');
 
-function authenticate(req, res, next) {
+async function authenticate(req, res, next) {
   const authHeader = req.headers.authorization || '';
   const [scheme, token] = authHeader.split(' ');
 
@@ -21,20 +22,17 @@ function authenticate(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, env.jwtSecret);
-    const db = getDb();
-    const member = db
-      .prepare('SELECT id, name, email, role, membership_number, status FROM members WHERE id = ?')
-      .get(decoded.sub);
+    const memberDoc = await CatalogMember.findOne({ libraryId: Number(decoded.sub) });
 
-    if (!member) {
+    if (!memberDoc) {
       return next(new AppError('Account associated with this token no longer exists.', 401, 'USER_NOT_FOUND'));
     }
 
-    if (member.status !== 'active') {
-      return next(new AppError(`Account is ${member.status}. Contact library administration.`, 403, 'ACCOUNT_INACTIVE'));
+    if (memberDoc.status !== 'active') {
+      return next(new AppError(`Account is ${memberDoc.status}. Contact library administration.`, 403, 'ACCOUNT_INACTIVE'));
     }
 
-    req.user = member;
+    req.user = memberToApi(memberDoc);
     return next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {

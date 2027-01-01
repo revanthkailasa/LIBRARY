@@ -2,8 +2,8 @@
 
 const fsp = require('node:fs/promises');
 const { env, validateEnv } = require('./config/env');
-const { initSqlite, closeSqlite } = require('./db/sqlite');
 const { connectMongo, disconnectMongo } = require('./db/mongo');
+const { initializeMongoData } = require('./db/mongoData');
 const { ensureLogDir, logInfo, logError } = require('./utils/logger');
 const { createApp } = require('./app');
 
@@ -16,15 +16,12 @@ async function startServer() {
     fsp.mkdir(env.exportDir, { recursive: true }),
   ]);
 
-  initSqlite();
-  console.log(`[SQLite] Connected: ${env.sqliteDbPath}`);
-
   const mongoResult = await connectMongo(env.mongodbUri);
-  if (mongoResult.connected) {
-    console.log('[MongoDB] Connected');
-  } else {
-    console.warn(`[MongoDB] Not connected (${mongoResult.reason}). SQLite endpoints work; MongoDB query endpoints will return 503 until MongoDB is reachable.`);
+  if (!mongoResult.connected) {
+    throw new Error(`MongoDB connection failed: ${mongoResult.reason}`);
   }
+  await initializeMongoData();
+  console.log('[MongoDB] Connected and collections initialized');
 
   const app = createApp();
   const server = app.listen(env.port, () => {
@@ -35,7 +32,6 @@ async function startServer() {
   const shutdown = async (signal) => {
     console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
     server.close(async () => {
-      closeSqlite();
       await disconnectMongo();
       process.exit(0);
     });

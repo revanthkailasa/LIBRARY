@@ -56,21 +56,6 @@ async function errorHandler(err, req, res, next) {
     message = `A record with that ${fields.join(', ') || 'unique field'} already exists.`;
   }
 
-  // SQLite constraint errors
-  if (typeof err.message === 'string' && err.message.includes('UNIQUE constraint failed')) {
-    statusCode = 409;
-    code = 'DUPLICATE_RECORD';
-    message = 'A record with the same unique identifier already exists.';
-  } else if (typeof err.message === 'string' && err.message.includes('FOREIGN KEY constraint failed')) {
-    statusCode = 409;
-    code = 'FOREIGN_KEY_VIOLATION';
-    message = 'Operation violates a relational foreign key constraint.';
-  } else if (typeof err.message === 'string' && err.message.includes('CHECK constraint failed')) {
-    statusCode = 400;
-    code = 'CHECK_CONSTRAINT_VIOLATION';
-    message = 'One or more values violate database constraints.';
-  }
-
   // Log every error asynchronously to logs/error.log
   const normalizedErr = Object.assign(new Error(message), {
     statusCode,

@@ -1,251 +1,140 @@
 'use strict';
 
-/**
- * Owner: Kailasa Revanth
- * Reservations controller (SQLite JOIN with books & members, strict member ownership checks).
- */
 const { env } = require('../config/env');
-const { getDb } = require('../db/sqlite');
-const { isMongoConnected } = require('../db/mongo');
 const CatalogBook = require('../models/Book');
 const CatalogMember = require('../models/Member');
 const CatalogReservation = require('../models/Reservation');
+const { nextLibraryId, withMongoTransaction, isDuplicateKey } = require('../db/mongoData');
+const { paginate, reservationToApi } = require('../utils/mongoSerialize');
 const AppError = require('../utils/AppError');
 const { sendSuccess } = require('../utils/response');
 
 async function listReservations(req, res) {
   const { status, book_id, member_id, page, limit } = req.query;
-  const db = getDb();
-
-  const clauses = [];
-  const params = [];
-
+  const filter = {};
   if (req.user.role === 'member') {
-    clauses.push('r.member_id = ?');
-    params.push(req.user.id);
+    filter.memberId = req.user.id;
   } else if (member_id) {
-    clauses.push('r.member_id = ?');
-    params.push(member_id);
+    filter.memberId = member_id;
   }
+  if (status) filter.status = status;
+  if (book_id) filter.bookId = book_id;
 
-  if (status) {
-    clauses.push('r.status = ?');
-    params.push(status);
-  }
-  if (book_id) {
-    clauses.push('r.book_id = ?');
-    params.push(book_id);
-  }
-
-  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  const offset = (page - 1) * limit;
-
-  const totalItems = db
-    .prepare(`SELECT COUNT(*) AS count FROM reservations r ${whereSql}`)
-    .get(...params).count;
-
-  const reservations = db
-    .prepare(`
-      SELECT
-        r.id,
-        r.book_id,
-        r.member_id,
-        r.reserved_at,
-        r.expires_at,
-        r.status,
-        r.notes,
-        b.isbn,
-        b.title AS book_title,
-        b.author AS book_author,
-        b.available_copies,
-        m.name AS member_name,
-        m.email AS member_email,
-        m.membership_number
-      FROM reservations r
-      INNER JOIN books b ON b.id = r.book_id
-      INNER JOIN members m ON m.id = r.member_id
-      ${whereSql}
-      ORDER BY r.reserved_at DESC
-      LIMIT ? OFFSET ?
-    `)
-    .all(...params, limit, offset);
-
+  const [documents, totalItems] = await Promise.all([
+    CatalogReservation.find(filter)
+      .populate('book member')
+      .sort({ reservedAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    CatalogReservation.countDocuments(filter),
+  ]);
   return sendSuccess(res, {
     message: 'Reservations retrieved successfully.',
-    data: reservations,
-    meta: {
-      page,
-      limit,
-      totalItems,
-      totalPages: Math.ceil(totalItems / limit) || 1,
-    },
+    data: documents.map((reservation) =>
+      reservationToApi(reservation, { book: reservation.book, member: reservation.member })),
+    meta: paginate(page, limit, totalItems),
   });
 }
 
 async function getReservationById(req, res) {
-  const db = getDb();
-  const reservation = db
-    .prepare(`
-      SELECT
-        r.*,
-        b.isbn, b.title AS book_title, b.author AS book_author,
-        m.name AS member_name, m.email AS member_email, m.membership_number
-      FROM reservations r
-      INNER JOIN books b ON b.id = r.book_id
-      INNER JOIN members m ON m.id = r.member_id
-      WHERE r.id = ?
-    `)
-    .get(req.params.id);
-
+  const reservation = await CatalogReservation.findOne({ libraryId: Number(req.params.id) })
+    .populate('book member');
   if (!reservation) {
     throw new AppError('Reservation not found.', 404, 'RESERVATION_NOT_FOUND');
   }
-
-  if (req.user.role === 'member' && reservation.member_id !== req.user.id) {
+  if (req.user.role === 'member' && reservation.memberId !== req.user.id) {
     throw new AppError('You can only view your own reservations.', 403, 'FORBIDDEN');
   }
-
   return sendSuccess(res, {
     message: 'Reservation retrieved successfully.',
-    data: reservation,
+    data: reservationToApi(reservation, { book: reservation.book, member: reservation.member }),
   });
 }
 
 async function createReservation(req, res) {
   const { book_id, notes } = req.body;
-  const targetMemberId = req.user.role === 'member' ? req.user.id : req.body.member_id || req.user.id;
-  const db = getDb();
+  const memberId = req.user.role === 'member' ? req.user.id : req.body.member_id || req.user.id;
+  const expiresAt = new Date(Date.now() + env.reservationHoldDays * 86400000);
 
-  const book = db.prepare('SELECT id, isbn, title FROM books WHERE id = ?').get(book_id);
-  if (!book) {
-    throw new AppError('Referenced book not found.', 404, 'BOOK_NOT_FOUND');
-  }
-
-  const member = db.prepare('SELECT id, email, status FROM members WHERE id = ?').get(targetMemberId);
-  if (!member) {
-    throw new AppError('Referenced member not found.', 404, 'MEMBER_NOT_FOUND');
-  }
-  if (member.status !== 'active') {
-    throw new AppError(`Cannot create reservation for ${member.status} member.`, 409, 'MEMBER_NOT_ACTIVE');
-  }
-
-  const duplicate = db
-    .prepare("SELECT id FROM reservations WHERE book_id = ? AND member_id = ? AND status = 'pending'")
-    .get(book_id, targetMemberId);
-  if (duplicate) {
-    throw new AppError('An active reservation for this book already exists for this member.', 409, 'DUPLICATE_RESERVATION');
-  }
-
-  const expiresAtIso = new Date(Date.now() + env.reservationHoldDays * 86400000).toISOString();
-
-  const info = db
-    .prepare(`
-      INSERT INTO reservations (book_id, member_id, reserved_at, expires_at, status, notes)
-      VALUES (?, ?, datetime('now'), ?, 'pending', ?)
-    `)
-    .run(book_id, targetMemberId, expiresAtIso, notes || null);
-
-  const created = db
-    .prepare(`
-      SELECT r.*, b.title AS book_title, b.isbn, m.name AS member_name, m.email AS member_email
-      FROM reservations r
-      INNER JOIN books b ON b.id = r.book_id
-      INNER JOIN members m ON m.id = r.member_id
-      WHERE r.id = ?
-    `)
-    .get(Number(info.lastInsertRowid));
-
-  if (isMongoConnected()) {
-    const [mongoBook, mongoMember] = await Promise.all([
-      CatalogBook.findOne({ isbn: book.isbn }),
-      CatalogMember.findOne({ email: member.email }),
-    ]);
-    if (mongoBook && mongoMember) {
-      await CatalogReservation.findOneAndUpdate(
-        { sqliteReservationId: created.id },
-        {
-          $set: {
-            sqliteReservationId: created.id,
-            book: mongoBook._id,
-            member: mongoMember._id,
-            reservedAt: new Date(created.reserved_at),
-            expiresAt: new Date(created.expires_at),
-            status: 'pending',
-            notes: created.notes || '',
-          },
-        },
-        { upsert: true, new: true },
+  try {
+    const reservation = await withMongoTransaction(async (session) => {
+      const book = await CatalogBook.findOne({ libraryId: book_id }).session(session);
+      if (!book) {
+        throw new AppError('Referenced book not found.', 404, 'BOOK_NOT_FOUND');
+      }
+      const member = await CatalogMember.findOne({ libraryId: memberId }).session(session);
+      if (!member) {
+        throw new AppError('Referenced member not found.', 404, 'MEMBER_NOT_FOUND');
+      }
+      if (member.status !== 'active') {
+        throw new AppError(`Cannot create reservation for ${member.status} member.`, 409, 'MEMBER_NOT_ACTIVE');
+      }
+      const libraryId = await nextLibraryId('reservations', session);
+      const [created] = await CatalogReservation.create(
+        [{
+          libraryId,
+          bookId: book.libraryId,
+          book: book._id,
+          memberId: member.libraryId,
+          member: member._id,
+          expiresAt,
+          status: 'pending',
+          notes: notes || '',
+        }],
+        { session },
       );
-    }
-  }
+      return created;
+    });
 
-  return sendSuccess(res, {
-    statusCode: 201,
-    message: 'Reservation placed successfully.',
-    data: created,
-  });
+    await reservation.populate('book member');
+    return sendSuccess(res, {
+      statusCode: 201,
+      message: 'Reservation placed successfully.',
+      data: reservationToApi(reservation, { book: reservation.book, member: reservation.member }),
+    });
+  } catch (err) {
+    if (isDuplicateKey(err)) {
+      throw new AppError('An active reservation for this book already exists for this member.', 409, 'DUPLICATE_RESERVATION');
+    }
+    throw err;
+  }
 }
 
 async function updateReservation(req, res) {
-  const reservationId = req.params.id;
-  const { status, notes } = req.body;
-  const db = getDb();
-
-  const existing = db.prepare('SELECT * FROM reservations WHERE id = ?').get(reservationId);
-  if (!existing) {
+  const reservationId = Number(req.params.id);
+  const reservation = await CatalogReservation.findOne({ libraryId: reservationId });
+  if (!reservation) {
     throw new AppError('Reservation not found.', 404, 'RESERVATION_NOT_FOUND');
   }
-
-  // Members can only cancel their own pending reservations.
   if (req.user.role === 'member') {
-    if (existing.member_id !== req.user.id) {
+    if (reservation.memberId !== req.user.id) {
       throw new AppError('You can only modify your own reservations.', 403, 'FORBIDDEN');
     }
-    if (status !== 'cancelled') {
+    if (req.body.status !== 'cancelled') {
       throw new AppError('Members may only cancel their own reservations.', 403, 'FORBIDDEN');
     }
   }
 
-  db.prepare(`
-    UPDATE reservations
-    SET status = ?, notes = COALESCE(?, notes), updated_at = datetime('now')
-    WHERE id = ?
-  `).run(status, notes || null, reservationId);
-
-  const updated = db.prepare('SELECT * FROM reservations WHERE id = ?').get(reservationId);
-
-  if (isMongoConnected()) {
-    await CatalogReservation.findOneAndUpdate(
-      { sqliteReservationId: reservationId },
-      { $set: { status: updated.status, notes: updated.notes || '' } },
-    );
-  }
-
+  reservation.status = req.body.status;
+  if (req.body.notes !== undefined) reservation.notes = req.body.notes;
+  await reservation.save();
   return sendSuccess(res, {
     message: 'Reservation updated successfully.',
-    data: updated,
+    data: reservationToApi(reservation),
   });
 }
 
 async function deleteReservation(req, res) {
-  const reservationId = req.params.id;
-  const db = getDb();
-
-  const existing = db.prepare('SELECT id, member_id FROM reservations WHERE id = ?').get(reservationId);
-  if (!existing) {
+  const reservationId = Number(req.params.id);
+  const reservation = await CatalogReservation.findOne({ libraryId: reservationId });
+  if (!reservation) {
     throw new AppError('Reservation not found.', 404, 'RESERVATION_NOT_FOUND');
   }
-
-  if (req.user.role === 'member' && existing.member_id !== req.user.id) {
+  if (req.user.role === 'member' && reservation.memberId !== req.user.id) {
     throw new AppError('You can only delete your own reservations.', 403, 'FORBIDDEN');
   }
 
-  db.prepare('DELETE FROM reservations WHERE id = ?').run(reservationId);
-
-  if (isMongoConnected()) {
-    await CatalogReservation.deleteOne({ sqliteReservationId: reservationId });
-  }
-
+  await reservation.deleteOne();
   return sendSuccess(res, {
     message: 'Reservation deleted successfully.',
     data: { id: reservationId },

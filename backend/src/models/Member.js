@@ -3,7 +3,7 @@
 /**
  * Owner: Gurrampally Ganesh
  * MongoDB Member profile schema (Phase 2).
- * Sensitive password hashes remain in SQLite auth store and are never stored in CatalogMember.
+ * Password hashes are stored in Atlas and excluded from normal queries and JSON output.
  */
 const mongoose = require('mongoose');
 
@@ -17,7 +17,7 @@ const notificationPrefsSchema = new mongoose.Schema(
 
 const memberSchema = new mongoose.Schema(
   {
-    sqliteMemberId: { type: Number, unique: true, sparse: true },
+    libraryId: { type: Number, unique: true, sparse: true },
     name: {
       type: String,
       required: [true, 'Member name is required'],
@@ -40,6 +40,8 @@ const memberSchema = new mongoose.Schema(
       trim: true,
       uppercase: true,
     },
+    passwordHash: { type: String, required: true, select: false },
+    phone: { type: String, trim: true, default: null },
     role: {
       type: String,
       enum: ['admin', 'librarian', 'member', 'visitor'],
@@ -56,7 +58,7 @@ const memberSchema = new mongoose.Schema(
       default: () => ({}),
     },
   },
-  { timestamps: true },
+  { timestamps: true, toJSON: { virtuals: false }, toObject: { virtuals: false } },
 );
 
 module.exports = mongoose.models.CatalogMember || mongoose.model('CatalogMember', memberSchema);

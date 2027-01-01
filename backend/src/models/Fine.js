@@ -9,13 +9,15 @@ const mongoose = require('mongoose');
 
 const fineSchema = new mongoose.Schema(
   {
-    sqliteFineId: { type: Number, unique: true, sparse: true },
+    libraryId: { type: Number, unique: true, sparse: true },
+    loanId: { type: Number, required: true, index: true },
     loan: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'CatalogLoan',
       required: [true, 'Loan reference is required'],
       index: true,
     },
+    memberId: { type: Number, required: true, index: true },
     member: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'CatalogMember',

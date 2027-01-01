@@ -451,7 +451,7 @@
             <tbody>
               ${books
                 .map((b) => {
-                  const id = b.sqliteBookId || b.id || b._id;
+                  const id = b.id || b._id;
                   const year = b.publication_year ?? b.publicationYear;
                   const total = b.total_copies ?? b.totalCopies ?? 0;
                   const avail = b.available_copies ?? b.availableCopies ?? 0;
@@ -723,7 +723,7 @@
     }
     setHeader(
       'Loans & Overdue',
-      isStaff() ? 'SQLite JOIN circulation ledger with atomic issue, renew, return & daily CSV export' : 'Your borrowed books and due dates',
+      isStaff() ? 'MongoDB-backed circulation with atomic issue, renew, return & daily CSV export' : 'Your borrowed books and due dates',
       actions.join(''),
     );
 
@@ -1008,7 +1008,7 @@
   async function openNewReservationModal() {
     openModal('Place Reservation', `<div class="empty-state">Loading books...</div>`);
     try {
-      const booksRes = await api('/books/sqlite?limit=100');
+      const booksRes = await api('/books?limit=100');
       const books = booksRes.data || [];
       $('#modal-body').innerHTML = `
         <form id="new-res-form" class="form-stack">
@@ -1175,7 +1175,7 @@
   async function renderMembers() {
     setHeader(
       'Members',
-      'Accounts, RBAC roles, and SQLite JOIN circulation summaries',
+      'Accounts, RBAC roles, and MongoDB circulation summaries',
       isAdmin() ? `<button class="btn btn-primary" id="btn-add-member" type="button">+ Create Account</button>` : '',
     );
     if ($('#btn-add-member')) $('#btn-add-member').onclick = openCreateMemberModal;
@@ -1264,7 +1264,7 @@
   }
 
   async function openMemberSummaryModal(id) {
-    openModal('Member Circulation Summary (SQLite JOIN)', `<div class="empty-state">Loading summary...</div>`, { wide: true });
+    openModal('Member Circulation Summary', `<div class="empty-state">Loading summary...</div>`, { wide: true });
     try {
       const res = await api(`/members/${id}/summary`);
       const { member, stats, loans, reservations, fines } = res.data;

@@ -2,7 +2,7 @@
 
 /**
  * Owner: Gampa Sai Pratheek
- * Streams overdue loans from SQLite through a Transform stream into a daily CSV report
+ * Streams overdue loans from MongoDB through a Transform stream into a daily CSV report
  * (and optionally straight to an HTTP response) without loading all rows into memory.
  */
 const fs = require('node:fs');
@@ -11,7 +11,7 @@ const path = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { env } = require('../config/env');
-const { getDb } = require('../db/sqlite');
+const CatalogLoan = require('../models/Loan');
 const { toCsvRow } = require('../utils/csv');
 
 const BATCH_SIZE = 100;
@@ -30,53 +30,30 @@ function calculateDaysOverdue(dueDateIso) {
 }
 
 function createOverdueQueryReadable() {
-  const db = getDb();
-  let offset = 0;
-  let buffer = [];
-  let exhausted = false;
+  async function* overdueRows() {
+    const cursor = CatalogLoan.find({ returnedAt: null, dueDate: { $lt: new Date() } })
+      .populate('book copy member')
+      .sort({ dueDate: 1 })
+      .cursor({ batchSize: BATCH_SIZE });
 
-  const stmt = db.prepare(`
-    SELECT
-      l.id AS loan_id,
-      l.due_date,
-      l.issued_at,
-      l.status AS loan_status,
-      b.isbn,
-      b.title AS book_title,
-      b.author AS book_author,
-      c.barcode AS copy_barcode,
-      m.membership_number,
-      m.name AS member_name,
-      m.email AS member_email
-    FROM loans l
-    INNER JOIN books b ON b.id = l.book_id
-    INNER JOIN copies c ON c.id = l.copy_id
-    INNER JOIN members m ON m.id = l.member_id
-    WHERE l.returned_at IS NULL
-      AND datetime(l.due_date) < datetime('now')
-    ORDER BY l.due_date ASC
-    LIMIT ? OFFSET ?
-  `);
+    for await (const loan of cursor) {
+      yield {
+        loan_id: loan.libraryId,
+        due_date: loan.dueDate,
+        issued_at: loan.issuedAt,
+        loan_status: loan.status,
+        isbn: loan.book?.isbn || '',
+        book_title: loan.book?.title || '',
+        book_author: loan.book?.author || '',
+        copy_barcode: loan.copy?.barcode || loan.copyBarcode,
+        membership_number: loan.member?.membershipNumber || '',
+        member_name: loan.member?.name || '',
+        member_email: loan.member?.email || '',
+      };
+    }
+  }
 
-  return new Readable({
-    objectMode: true,
-    read() {
-      if (buffer.length === 0 && !exhausted) {
-        const rows = stmt.all(BATCH_SIZE, offset);
-        offset += rows.length;
-        if (rows.length < BATCH_SIZE) {
-          exhausted = true;
-        }
-        buffer = rows;
-      }
-
-      if (buffer.length === 0) {
-        this.push(null);
-      } else {
-        this.push(buffer.shift());
-      }
-    },
-  });
+  return Readable.from(overdueRows(), { objectMode: true, highWaterMark: BATCH_SIZE });
 }
 
 function createOverdueCsvTransform(fineRatePerDay = env.fineRatePerDay) {

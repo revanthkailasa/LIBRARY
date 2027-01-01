@@ -36,7 +36,7 @@ const ratingsSummarySchema = new mongoose.Schema(
 
 const bookSchema = new mongoose.Schema(
   {
-    sqliteBookId: { type: Number, unique: true, sparse: true },
+    libraryId: { type: Number, unique: true, sparse: true },
     isbn: {
       type: String,
       required: [true, 'ISBN is required'],
@@ -76,6 +76,12 @@ const bookSchema = new mongoose.Schema(
       max: [2100, 'Publication year must be <= 2100'],
       index: true,
     },
+    publisher: {
+      type: String,
+      trim: true,
+      maxlength: [120, 'Publisher cannot exceed 120 characters'],
+      default: 'Unknown Publisher',
+    },
     description: {
       type: String,
       trim: true,
@@ -106,6 +112,7 @@ const bookSchema = new mongoose.Schema(
       default: 0,
       index: true,
     },
+    timesBorrowed: { type: Number, min: 0, default: 0 },
     tags: {
       type: [{ type: String, trim: true, lowercase: true, maxlength: 40 }],
       default: [],

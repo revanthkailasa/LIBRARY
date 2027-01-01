@@ -1,70 +1,87 @@
 'use strict';
 
-/**
- * Owner: Gampa Sai Pratheek
- * Reports controller: SQLite aggregate JOIN analytics and async fs/promises export listing.
- */
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { env } = require('../config/env');
-const { getDb } = require('../db/sqlite');
+const CatalogBook = require('../models/Book');
+const CatalogCopy = require('../models/Copy');
+const CatalogFine = require('../models/Fine');
+const CatalogLoan = require('../models/Loan');
+const CatalogMember = require('../models/Member');
+const CatalogReservation = require('../models/Reservation');
 const { generateOverdueCsvReport } = require('../streams/overdueExportStream');
 const { sendSuccess } = require('../utils/response');
 
 async function getCirculationReport(req, res) {
-  const db = getDb();
-
-  const summary = db
-    .prepare(`
-      SELECT
-        (SELECT COUNT(*) FROM books) AS total_titles,
-        (SELECT COUNT(*) FROM copies) AS total_copies,
-        (SELECT COUNT(*) FROM copies WHERE status = 'available') AS available_copies,
-        (SELECT COUNT(*) FROM members WHERE status = 'active' AND role = 'member') AS active_members,
-        (SELECT COUNT(*) FROM loans WHERE returned_at IS NULL) AS active_loans,
-        (SELECT COUNT(*) FROM loans WHERE returned_at IS NULL AND datetime(due_date) < datetime('now')) AS overdue_loans,
-        (SELECT COUNT(*) FROM reservations WHERE status = 'pending') AS pending_reservations,
-        (SELECT COALESCE(SUM(amount), 0) FROM fines WHERE status = 'unpaid') AS unpaid_fines_total
-    `)
-    .get();
-
-  const topBorrowedBooks = db
-    .prepare(`
-      SELECT
-        b.id,
-        b.isbn,
-        b.title,
-        b.author,
-        b.genre,
-        b.times_borrowed,
-        COUNT(l.id) AS recorded_loans
-      FROM books b
-      LEFT JOIN loans l ON l.book_id = b.id
-      GROUP BY b.id
-      ORDER BY b.times_borrowed DESC, recorded_loans DESC
-      LIMIT 5
-    `)
-    .all();
-
-  const genreBreakdown = db
-    .prepare(`
-      SELECT
-        genre,
-        COUNT(*) AS titles,
-        SUM(total_copies) AS total_copies,
-        SUM(available_copies) AS available_copies
-      FROM books
-      GROUP BY genre
-      ORDER BY titles DESC
-    `)
-    .all();
+  const now = new Date();
+  const [
+    totalTitles,
+    totalCopies,
+    availableCopies,
+    activeMembers,
+    activeLoans,
+    overdueLoans,
+    pendingReservations,
+    unpaidFines,
+    topBooks,
+    loanCounts,
+    genreBreakdown,
+  ] = await Promise.all([
+    CatalogBook.countDocuments(),
+    CatalogCopy.countDocuments(),
+    CatalogCopy.countDocuments({ status: 'available' }),
+    CatalogMember.countDocuments({ status: 'active', role: 'member' }),
+    CatalogLoan.countDocuments({ returnedAt: null }),
+    CatalogLoan.countDocuments({ returnedAt: null, dueDate: { $lt: now } }),
+    CatalogReservation.countDocuments({ status: 'pending' }),
+    CatalogFine.aggregate([
+      { $match: { status: 'unpaid' } },
+      { $group: { _id: null, total: { $sum: '$amount' } } },
+    ]),
+    CatalogBook.find().sort({ timesBorrowed: -1, popularityScore: -1 }).limit(5),
+    CatalogLoan.aggregate([{ $group: { _id: '$bookId', recordedLoans: { $sum: 1 } } }]),
+    CatalogBook.aggregate([
+      {
+        $group: {
+          _id: '$genre',
+          titles: { $sum: 1 },
+          total_copies: { $sum: '$totalCopies' },
+          available_copies: { $sum: '$availableCopies' },
+        },
+      },
+      { $sort: { titles: -1, _id: 1 } },
+    ]),
+  ]);
+  const recordedLoansByBook = new Map(loanCounts.map((entry) => [entry._id, entry.recordedLoans]));
 
   return sendSuccess(res, {
     message: 'Circulation analytics report retrieved.',
     data: {
-      summary,
-      topBorrowedBooks,
-      genreBreakdown,
+      summary: {
+        total_titles: totalTitles,
+        total_copies: totalCopies,
+        available_copies: availableCopies,
+        active_members: activeMembers,
+        active_loans: activeLoans,
+        overdue_loans: overdueLoans,
+        pending_reservations: pendingReservations,
+        unpaid_fines_total: Number((unpaidFines[0]?.total || 0).toFixed(2)),
+      },
+      topBorrowedBooks: topBooks.map((book) => ({
+        id: book.libraryId,
+        isbn: book.isbn,
+        title: book.title,
+        author: book.author,
+        genre: book.genre,
+        times_borrowed: book.timesBorrowed,
+        recorded_loans: recordedLoansByBook.get(book.libraryId) || 0,
+      })),
+      genreBreakdown: genreBreakdown.map((genre) => ({
+        genre: genre._id,
+        titles: genre.titles,
+        total_copies: genre.total_copies,
+        available_copies: genre.available_copies,
+      })),
     },
   });
 }
@@ -83,14 +100,10 @@ async function createOverdueExportJob(req, res) {
   });
 }
 
-/**
- * Lists generated CSV reports using fs/promises (async/await, non-blocking).
- */
 async function listExportFiles(req, res) {
   await fsp.mkdir(env.exportDir, { recursive: true });
   const entries = await fsp.readdir(env.exportDir, { withFileTypes: true });
   const files = [];
-
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.csv')) continue;
     const stats = await fsp.stat(path.join(env.exportDir, entry.name));
@@ -100,7 +113,6 @@ async function listExportFiles(req, res) {
       modifiedAt: stats.mtime.toISOString(),
     });
   }
-
   files.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
 
   return sendSuccess(res, {

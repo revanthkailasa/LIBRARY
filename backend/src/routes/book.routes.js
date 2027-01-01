@@ -29,14 +29,6 @@ router.get(
   asyncHandler(bookController.queryBooks),
 );
 
-// SQLite catalogue fallback for UI when MongoDB is not running locally
-router.get(
-  '/sqlite',
-  authorize('admin', 'librarian', 'member', 'visitor'),
-  validate(listBooksQuerySchema, 'query'),
-  asyncHandler(bookController.listBooksSqlite),
-);
-
 // Bulk CSV import via Transform stream + pipeline (must sit before /:id route)
 router.post(
   '/import',
