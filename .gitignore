@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+database/*.db
+database/*.db-wal
+database/*.db-shm
+logs/*.log
+uploads/*
+exports/*.csv
+!uploads/.gitkeep
+!exports/.gitkeep
+!logs/.gitkeep
+!database/.gitkeep
+.DS_Store
