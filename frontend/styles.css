@@ -89,33 +89,6 @@ body {
   max-width: 480px;
 }
 
-.hero-label {
-  display: block;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.team-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 22px;
-}
-
-.team-pills span {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 5px 12px;
-  border-radius: 999px;
-  font-size: 0.82rem;
-  font-weight: 500;
-  box-shadow: var(--shadow);
-}
-
 .auth-card {
   background: var(--surface);
   border: 1px solid var(--border);
