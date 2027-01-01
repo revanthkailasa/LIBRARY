@@ -84,6 +84,13 @@ flowchart LR
    npm test
    ```
 
+### Deployment (Vercel frontend + Render API)
+
+1. Create a Render Blueprint from this repository using `render.yaml`. The API service uses a persistent disk for SQLite, uploads, exports, and logs. Render requires a plan that supports persistent disks.
+2. MongoDB remains hosted by MongoDB Atlas; Render does not provide a managed MongoDB service. In the Render service environment, provide `MONGODB_URI` with your Atlas connection string and allow the Render service's outbound IPs in Atlas Network Access. Render generates the JWT secrets.
+3. After the API deploys, copy its HTTPS `onrender.com` URL.
+4. In the Vercel project, keep the repository root as the Root Directory and add `API_BASE_URL` with the Render URL in Project Settings > Environment Variables. Redeploy after setting it. The Vercel build fails clearly if this value is missing.
+
 > **Note:** If MongoDB is temporarily offline, all SQLite endpoints, auth, RBAC, streams, reports, and tests continue to work; MongoDB-backed endpoints return a clean `503 MONGODB_UNAVAILABLE` JSON error instead of crashing or faking results.
 
 ### Seeded Demo Accounts

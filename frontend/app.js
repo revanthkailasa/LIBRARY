@@ -3,6 +3,7 @@
 (function () {
   const TOKEN_KEY = 'campus_lib_access_token';
   const REFRESH_KEY = 'campus_lib_refresh_token';
+  const API_BASE_URL = (window.CAMPUS_LIBRARY_API_BASE_URL || '').replace(/\/+$/, '');
 
   const state = {
     user: null,
@@ -119,7 +120,7 @@
     if (state.accessToken) headers.Authorization = `Bearer ${state.accessToken}`;
     if (body && !isForm) headers['Content-Type'] = 'application/json';
 
-    const res = await fetch(url, {
+    const res = await fetch(`${API_BASE_URL}${url}`, {
       method,
       headers,
       body: body ? (isForm ? body : JSON.stringify(body)) : undefined,

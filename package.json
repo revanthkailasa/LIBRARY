@@ -12,6 +12,7 @@
     "seed:sqlite": "node backend/scripts/seedSqlite.js",
     "seed:mongo": "node backend/scripts/seedMongo.js",
     "seed": "node backend/scripts/seedSqlite.js && node backend/scripts/seedMongo.js",
+    "build:frontend": "node frontend/build.js",
     "test": "node --test backend/tests/api.test.js"
   },
   "keywords": [
