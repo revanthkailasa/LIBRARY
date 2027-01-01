@@ -182,7 +182,7 @@ async function createBook(req, res) {
           shelfLocation: shelf_location,
         });
       }
-      if (copies.length) await CatalogCopy.create(copies, { session });
+      if (copies.length) await CatalogCopy.create(copies, { session, ordered: true });
       return book;
     });
 
