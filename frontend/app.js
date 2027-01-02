@@ -43,6 +43,10 @@
     return state.user && state.user.role === 'visitor';
   }
 
+  function roleLabel(role) {
+    return role === 'admin' ? 'Administrator' : role;
+  }
+
   function fmtDate(iso) {
     if (!iso) return '—';
     const d = new Date(iso);
@@ -82,7 +86,7 @@
   }
 
   function badge(label) {
-    return `<span class="badge ${badgeClass(label)}">${esc(label)}</span>`;
+    return `<span class="badge ${badgeClass(label)}">${esc(roleLabel(label))}</span>`;
   }
 
   function showToast(message, type = 'info', code = '') {
@@ -184,7 +188,7 @@
     $('#user-name').textContent = state.user.name;
     $('#user-avatar').textContent = (state.user.name || 'U').charAt(0).toUpperCase();
     const rb = $('#user-role-badge');
-    rb.textContent = state.user.role;
+    rb.textContent = roleLabel(state.user.role);
     rb.className = `badge ${badgeClass(state.user.role)}`;
     $('#user-mem-no').textContent = state.user.membership_number || '';
 
@@ -900,7 +904,7 @@
           <div class="field">
             <label>Member</label>
             <select name="member_id" required>
-              ${members.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.membership_number)} · ${esc(m.role)})</option>`).join('')}
+              ${members.map((m) => `<option value="${esc(m.id)}">${esc(m.name)} (${esc(m.membership_number)} · ${esc(roleLabel(m.role))})</option>`).join('')}
             </select>
           </div>
           <div class="field"><label>Loan Duration (days)</label><input name="loan_days" type="number" min="1" max="60" value="14" required /></div>
@@ -1049,7 +1053,7 @@
   async function renderFines() {
     setHeader(
       'Fines',
-      'Late return charges, payment collection, and admin waivers',
+      'Late return charges, payment collection, and administrator waivers',
       isStaff() ? `<button class="btn btn-primary" id="btn-new-fine" type="button">+ Issue Fine</button>` : '',
     );
     if ($('#btn-new-fine')) $('#btn-new-fine').onclick = openNewFineModal;
@@ -1187,7 +1191,7 @@
           <input type="search" id="mem-search" placeholder="Search name, email, membership #..." value="${esc(state.memberFilters.search)}" />
           <select id="mem-role">
             <option value="">All roles</option>
-            <option value="admin" ${state.memberFilters.role === 'admin' ? 'selected' : ''}>Admin</option>
+            <option value="admin" ${state.memberFilters.role === 'admin' ? 'selected' : ''}>Administrator</option>
             <option value="librarian" ${state.memberFilters.role === 'librarian' ? 'selected' : ''}>Librarian</option>
             <option value="member" ${state.memberFilters.role === 'member' ? 'selected' : ''}>Member</option>
             <option value="visitor" ${state.memberFilters.role === 'visitor' ? 'selected' : ''}>Visitor</option>
@@ -1297,7 +1301,7 @@
       `
       <form id="create-mem-form" class="form-grid">
         <div class="field"><label>Full Name</label><input name="name" required /></div>
-        <div class="field"><label>Role</label><select name="role"><option value="member">member</option><option value="visitor">visitor</option><option value="librarian">librarian</option><option value="admin">admin</option></select></div>
+        <div class="field"><label>Role</label><select name="role"><option value="member">member</option><option value="visitor">visitor</option><option value="librarian">librarian</option><option value="admin">Administrator</option></select></div>
         <div class="field full"><label>Email</label><input name="email" type="email" required /></div>
         <div class="field"><label>Password</label><input name="password" type="password" required minlength="8" /></div>
         <div class="field"><label>Phone</label><input name="phone" /></div>
@@ -1406,7 +1410,7 @@
       });
       saveTokens(res.data.accessToken, res.data.refreshToken);
       state.user = res.data.member;
-      showToast(`Signed in as ${state.user.name} (${state.user.role})`, 'success');
+      showToast(`Signed in as ${state.user.name} (${roleLabel(state.user.role)})`, 'success');
       syncUserUI();
       navigate(isVisitor() ? 'books' : 'dashboard');
     } catch (err) {
