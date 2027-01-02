@@ -83,7 +83,7 @@ async function queryBooks(req, res) {
 }
 
 async function getBookById(req, res) {
-  const book = await findBook(req.params.id, session);
+  const book = await findBook(req.params.id);
   if (!book) {
     throw new AppError('Book not found.', 404, 'BOOK_NOT_FOUND');
   }

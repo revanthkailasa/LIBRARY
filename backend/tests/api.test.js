@@ -23,6 +23,8 @@ const { isValidIsbn, normalizeIsbn } = require('../src/utils/isbn');
 const { createLineSplitTransform } = require('../src/streams/bookImportStream');
 const { calculateDaysOverdue, createOverdueCsvTransform } = require('../src/streams/overdueExportStream');
 const CatalogBook = require('../src/models/Book');
+const CatalogCopy = require('../src/models/Copy');
+const bookController = require('../src/controllers/book.controller');
 
 let server;
 let baseUrl;
@@ -120,5 +122,56 @@ describe('Campus Library API', () => {
     assert.ok(validationError);
     assert.ok(validationError.errors.isbn);
     assert.ok(validationError.errors.availableCopies);
+  });
+
+  it('returns book details and copies without requiring a MongoDB session', async () => {
+    const originalFindOne = CatalogBook.findOne;
+    const originalFindCopies = CatalogCopy.find;
+    CatalogBook.findOne = () => ({
+      _id: '507f1f77bcf86cd799439011',
+      libraryId: 7,
+      isbn: '9780132350884',
+      title: 'Test Book',
+      author: 'Test Author',
+      genre: 'Testing',
+      publicationYear: 2020,
+      totalCopies: 1,
+      availableCopies: 1,
+      popularityScore: 0,
+      timesBorrowed: 0,
+      tags: [],
+    });
+    CatalogCopy.find = () => ({
+      sort: async () => [{
+        libraryId: 12,
+        bookId: 7,
+        barcode: 'COPY-12',
+        condition: 'good',
+        status: 'available',
+        shelfLocation: 'GEN-A1',
+      }],
+    });
+
+    try {
+      const res = {
+        statusCode: 200,
+        status(code) {
+          this.statusCode = code;
+          return this;
+        },
+        json(payload) {
+          this.payload = payload;
+          return this;
+        },
+      };
+      await bookController.getBookById({ params: { id: '7' } }, res);
+
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.payload.data.title, 'Test Book');
+      assert.equal(res.payload.data.copies[0].barcode, 'COPY-12');
+    } finally {
+      CatalogBook.findOne = originalFindOne;
+      CatalogCopy.find = originalFindCopies;
+    }
   });
 });
